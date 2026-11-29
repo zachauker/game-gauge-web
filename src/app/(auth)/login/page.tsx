@@ -25,6 +25,10 @@ export default function LoginPage() {
   const [error, setError] = useState<string>("");
   const [showPassword, setShowPassword] = useState(false);
 
+  // Second step of login for accounts with 2FA enabled
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+
   const {
     register,
     handleSubmit,
@@ -38,8 +42,14 @@ export default function LoginPage() {
     setError("");
     try {
       const response = await api.post("/auth/login", data);
-      const { user, token } = response.data.data;
-      setAuth(user, token);
+      const result = response.data.data;
+
+      if (result.twoFactorRequired) {
+        setChallengeToken(result.challengeToken);
+        return;
+      }
+
+      setAuth(result.user, result.accessToken, result.refreshToken);
       router.push("/");
     } catch (err) {
       setError(getErrorMessage(err));
@@ -47,6 +57,84 @@ export default function LoginPage() {
       setIsLoading(false);
     }
   };
+
+  const onSubmitTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+    try {
+      const response = await api.post("/auth/2fa/login", { challengeToken, code });
+      const { user, accessToken, refreshToken } = response.data.data;
+      setAuth(user, accessToken, refreshToken);
+      router.push("/");
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (challengeToken) {
+    return (
+      <div className="space-y-7">
+        <div>
+          <h1 className="text-[22px] font-medium tracking-tight text-foreground mb-1.5">
+            Two-factor verification
+          </h1>
+          <p className="text-[13px] text-foreground/40">
+            Enter the 6-digit code from your authenticator app, or one of your backup codes.
+          </p>
+        </div>
+
+        {error && (
+          <div className="rounded-lg bg-brand-red/10 border border-brand-red/20 px-4 py-3 text-[12px] text-brand-red">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={onSubmitTwoFactor} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-medium text-foreground/60" htmlFor="code">
+              Verification code
+            </label>
+            <input
+              id="code"
+              type="text"
+              inputMode="text"
+              autoComplete="one-time-code"
+              placeholder="123456"
+              value={code}
+              onChange={(e) => setCode(e.target.value.trim())}
+              disabled={isLoading}
+              autoFocus
+              className="w-full bg-card border border-brand-purple/20 hover:border-brand-purple/40 focus:border-brand-purple/60 rounded-lg px-3.5 py-2.5 text-[13px] text-foreground placeholder:text-foreground/25 outline-none transition-colors disabled:opacity-50 tracking-widest"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isLoading || code.length < 6}
+            className="w-full bg-brand-purple hover:bg-brand-purple/80 disabled:opacity-50 text-foreground font-medium text-[13px] rounded-lg py-2.5 transition-colors flex items-center justify-center gap-2 mt-2"
+          >
+            {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {isLoading ? "Verifying…" : "Verify"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setChallengeToken(null);
+              setCode("");
+              setError("");
+            }}
+            className="w-full text-[12px] text-foreground/40 hover:text-foreground/70 transition-colors"
+          >
+            Back to sign in
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-7">

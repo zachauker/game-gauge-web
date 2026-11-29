@@ -1,4 +1,4 @@
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 
@@ -14,7 +14,7 @@ export const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('token');
+      const token = localStorage.getItem('accessToken');
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
@@ -26,18 +26,70 @@ api.interceptors.request.use(
   }
 );
 
+function clearAuthAndRedirect() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
+    localStorage.removeItem('user');
+    window.location.href = '/login';
+  }
+}
+
+type RetryableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
+
+// A 401 means the access token (short-lived, ~15min) has expired. Rather than
+// immediately bouncing the user to the login page, silently exchange the
+// refresh token (long-lived) for a new access token and retry the request —
+// this is what keeps a signed-in user signed in across app restarts without
+// re-prompting for credentials (or, for Steam users, the Steam login page).
+let refreshPromise: Promise<string> | null = null;
+
+async function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const refreshToken = localStorage.getItem('refreshToken');
+      if (!refreshToken) {
+        throw new Error('No refresh token available');
+      }
+
+      const response = await axios.post(`${API_URL}/api/auth/refresh`, { refreshToken });
+      const { accessToken, refreshToken: newRefreshToken } = response.data.data;
+
+      localStorage.setItem('accessToken', accessToken);
+      localStorage.setItem('refreshToken', newRefreshToken);
+
+      return accessToken;
+    })().finally(() => {
+      refreshPromise = null;
+    });
+  }
+
+  return refreshPromise;
+}
+
 // Response interceptor for error handling
 api.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<ApiError>) => {
-    if (error.response?.status === 401) {
-      // Unauthorized - clear token and redirect to login
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        window.location.href = '/login';
+  async (error: AxiosError<ApiError>) => {
+    const config = error.config as RetryableConfig | undefined;
+
+    const isRefreshCall = config?.url?.includes('/auth/refresh');
+    if (error.response?.status === 401 && config && !config._retried && !isRefreshCall) {
+      config._retried = true;
+      try {
+        const newAccessToken = await refreshAccessToken();
+        config.headers.Authorization = `Bearer ${newAccessToken}`;
+        return api(config);
+      } catch {
+        clearAuthAndRedirect();
+        return Promise.reject(error);
       }
     }
+
+    if (error.response?.status === 401) {
+      clearAuthAndRedirect();
+    }
+
     return Promise.reject(error);
   }
 );
@@ -82,17 +134,28 @@ export interface User {
   lastName?: string;
   bio?: string;
   avatar?: string;
+  role?: string;
   steamId?: string;
   steamUsername?: string;
   steamAvatar?: string;
   steamProfileUrl?: string;
+  twoFactorEnabled?: boolean;
   createdAt: string;
 }
 
 export interface AuthResponse {
   user: User;
-  token: string;
+  accessToken: string;
+  refreshToken: string;
 }
+
+/** Returned by POST /auth/login instead of AuthResponse when 2FA is enabled. */
+export interface TwoFactorChallengeResponse {
+  twoFactorRequired: true;
+  challengeToken: string;
+}
+
+export type LoginResponse = (AuthResponse & { twoFactorRequired: false }) | TwoFactorChallengeResponse;
 
 // Game types
 export interface Game {

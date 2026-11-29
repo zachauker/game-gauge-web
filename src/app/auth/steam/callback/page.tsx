@@ -22,7 +22,8 @@ function SteamCallbackContent() {
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
-    const token = searchParams.get("token");
+    const accessToken = searchParams.get("accessToken");
+    const refreshToken = searchParams.get("refreshToken");
     const error = searchParams.get("error");
     const linked = searchParams.get("linked");
     const isNewUser = searchParams.get("isNewUser") === "true";
@@ -48,9 +49,9 @@ function SteamCallbackContent() {
       return;
     }
 
-    // Handle sign-in / sign-up — we have a token
-    if (token) {
-      handleTokenAuth(token, isNewUser);
+    // Handle sign-in / sign-up — we have a token pair
+    if (accessToken && refreshToken) {
+      handleTokenAuth(accessToken, refreshToken, isNewUser);
       return;
     }
 
@@ -60,20 +61,20 @@ function SteamCallbackContent() {
     setTimeout(() => router.push("/login"), 3000);
   }, [searchParams, router, setAuth]);
 
-  const handleTokenAuth = async (token: string, isNewUser: boolean) => {
+  const handleTokenAuth = async (accessToken: string, refreshToken: string, isNewUser: boolean) => {
     try {
-      // Store the token temporarily so the API client uses it
-      localStorage.setItem("token", token);
+      // Store the access token temporarily so the API client uses it
+      localStorage.setItem("accessToken", accessToken);
 
       // Fetch the full user profile from the API
       const response = await api.get("/auth/me", {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
 
       const user = response.data.data;
 
       // Update Zustand auth store
-      setAuth(user, token);
+      setAuth(user, accessToken, refreshToken);
 
       // Redirect based on whether this is a new user
       if (isNewUser) {
@@ -88,7 +89,7 @@ function SteamCallbackContent() {
       setErrorMessage(
         "Failed to complete sign-in. Please try again."
       );
-      localStorage.removeItem("token");
+      localStorage.removeItem("accessToken");
 
       setTimeout(() => router.push("/login"), 3000);
     }

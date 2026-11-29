@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
+import { api } from "@/lib/api";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +59,12 @@ export function Navbar() {
   }, [pathname]);
 
   const handleLogout = () => {
+    const refreshToken = useAuthStore.getState().refreshToken;
+    // Revoke the refresh token server-side (best-effort — the client clears
+    // its own state regardless of whether this call succeeds).
+    if (refreshToken) {
+      api.post("/auth/logout", { refreshToken }).catch(() => {});
+    }
     clearAuth();
     router.push("/login");
   };
