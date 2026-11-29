@@ -17,13 +17,39 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { api } from "@/lib/api";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { api, getErrorMessage } from "@/lib/api";
+import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
-import { Loader2, Eye, EyeOff, Shield, Trash2 } from "lucide-react";
+import { Loader2, Eye, EyeOff, Shield, Trash2, KeyRound, Copy, Check } from "lucide-react";
 
 export default function SecuritySettingsTab() {
   const router = useRouter();
-  
+  const { user, updateUser } = useAuthStore();
+
+  // Two-factor authentication state
+  const twoFactorEnabled = user?.twoFactorEnabled ?? false;
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupStep, setSetupStep] = useState<"qr" | "backupCodes">("qr");
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState("");
+  const [otpauthUri, setOtpauthUri] = useState("");
+  const [verifyCode, setVerifyCode] = useState("");
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [isStartingSetup, setIsStartingSetup] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
+
+  const [disableOpen, setDisableOpen] = useState(false);
+  const [disablePassword, setDisablePassword] = useState("");
+  const [isDisabling, setIsDisabling] = useState(false);
+
   // Password change state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -90,6 +116,72 @@ export default function SecuritySettingsTab() {
   const handleDeleteAccount = async () => {
     // TODO: Implement account deletion
     toast.error("Account deletion is not yet implemented");
+  };
+
+  const handleStartSetup = async () => {
+    setIsStartingSetup(true);
+    try {
+      const response = await api.post("/auth/2fa/setup");
+      setQrCodeDataUrl(response.data.data.qrCodeDataUrl);
+      setOtpauthUri(response.data.data.otpauthUri);
+      setSetupStep("qr");
+      setVerifyCode("");
+      setSetupOpen(true);
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setIsStartingSetup(false);
+    }
+  };
+
+  const handleVerifySetup = async () => {
+    if (verifyCode.length !== 6) {
+      toast.error("Enter the 6-digit code from your authenticator app");
+      return;
+    }
+    setIsVerifying(true);
+    try {
+      const response = await api.post("/auth/2fa/verify", { code: verifyCode });
+      setBackupCodes(response.data.data.backupCodes);
+      setSetupStep("backupCodes");
+      updateUser({ twoFactorEnabled: true });
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleCopyBackupCodes = async () => {
+    await navigator.clipboard.writeText(backupCodes.join("\n"));
+    setCopiedCodes(true);
+    toast.success("Backup codes copied");
+  };
+
+  const handleFinishSetup = () => {
+    setSetupOpen(false);
+    setCopiedCodes(false);
+    setBackupCodes([]);
+    toast.success("Two-factor authentication enabled");
+  };
+
+  const handleDisable2FA = async () => {
+    if (!disablePassword) {
+      toast.error("Enter your password to disable two-factor authentication");
+      return;
+    }
+    setIsDisabling(true);
+    try {
+      await api.post("/auth/2fa/disable", { password: disablePassword });
+      updateUser({ twoFactorEnabled: false });
+      toast.success("Two-factor authentication disabled");
+      setDisableOpen(false);
+      setDisablePassword("");
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setIsDisabling(false);
+    }
   };
 
   return (
@@ -228,6 +320,137 @@ export default function SecuritySettingsTab() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Two-Factor Authentication */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <KeyRound className="h-5 w-5" />
+            Two-Factor Authentication
+          </CardTitle>
+          <CardDescription>
+            Require a code from an authenticator app in addition to your password when signing in.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between">
+            <div className="text-sm">
+              Status:{" "}
+              <span className={twoFactorEnabled ? "text-green-600 font-medium" : "text-muted-foreground"}>
+                {twoFactorEnabled ? "Enabled" : "Disabled"}
+              </span>
+            </div>
+            {twoFactorEnabled ? (
+              <Button variant="outline" onClick={() => setDisableOpen(true)}>
+                Disable
+              </Button>
+            ) : (
+              <Button onClick={handleStartSetup} disabled={isStartingSetup}>
+                {isStartingSetup ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : null}
+                Enable 2FA
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 2FA setup dialog */}
+      <Dialog open={setupOpen} onOpenChange={(open) => !open && setSetupOpen(false)}>
+        <DialogContent>
+          {setupStep === "qr" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Scan this QR code</DialogTitle>
+                <DialogDescription>
+                  Scan with Google Authenticator, Authy, or any TOTP app, then enter the 6-digit
+                  code it shows.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col items-center gap-3 py-2">
+                {qrCodeDataUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element -- data: URL, not a static asset
+                  <img src={qrCodeDataUrl} alt="2FA QR code" className="h-48 w-48" />
+                )}
+                <p className="text-xs text-muted-foreground break-all text-center">{otpauthUri}</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="verifyCode">Verification code</Label>
+                <Input
+                  id="verifyCode"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value.trim())}
+                  placeholder="123456"
+                  maxLength={6}
+                  autoFocus
+                />
+              </div>
+              <DialogFooter>
+                <Button onClick={handleVerifySetup} disabled={isVerifying}>
+                  {isVerifying && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                  Verify & Enable
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>Save your backup codes</DialogTitle>
+                <DialogDescription>
+                  Each code can be used once to sign in if you lose access to your authenticator
+                  app. Store them somewhere safe — they won't be shown again.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid grid-cols-2 gap-2 rounded-md bg-muted p-4 font-mono text-sm">
+                {backupCodes.map((code) => (
+                  <div key={code}>{code}</div>
+                ))}
+              </div>
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={handleCopyBackupCodes}>
+                  {copiedCodes ? (
+                    <Check className="h-4 w-4 mr-2" />
+                  ) : (
+                    <Copy className="h-4 w-4 mr-2" />
+                  )}
+                  Copy codes
+                </Button>
+                <Button onClick={handleFinishSetup}>Done</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* 2FA disable dialog */}
+      <Dialog open={disableOpen} onOpenChange={(open) => !open && setDisableOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Disable two-factor authentication</DialogTitle>
+            <DialogDescription>
+              Enter your password to confirm. This will remove the extra verification step at login.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="disablePassword">Password</Label>
+            <Input
+              id="disablePassword"
+              type="password"
+              value={disablePassword}
+              onChange={(e) => setDisablePassword(e.target.value)}
+              placeholder="Enter your password"
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="destructive" onClick={handleDisable2FA} disabled={isDisabling}>
+              {isDisabling && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Disable 2FA
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Account */}
       <Card className="border-destructive">

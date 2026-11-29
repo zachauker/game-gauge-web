@@ -26,17 +26,17 @@ export function SteamLoginButton({
   className,
 }: SteamLoginButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const { token } = useAuthStore();
+  const { accessToken } = useAuthStore();
 
   const handleClick = () => {
     setIsLoading(true);
 
     let url = `${API_URL}/api/auth/steam`;
 
-    if (mode === "link" && token) {
+    if (mode === "link" && accessToken) {
       const params = new URLSearchParams({
         linkMode: "true",
-        token: token,
+        token: accessToken,
       });
       url = `${url}?${params.toString()}`;
     }

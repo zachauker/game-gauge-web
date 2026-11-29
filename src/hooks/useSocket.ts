@@ -6,14 +6,14 @@ import { getSocket } from "@/lib/socket";
 import { useAuthStore } from "@/store/auth";
 
 export function useSocket(): { socket: Socket | null; connected: boolean } {
-  const token = useAuthStore((s) => s.token);
+  const accessToken = useAuthStore((s) => s.accessToken);
   const [connected, setConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!accessToken) return;
 
-    const socket = getSocket(token);
+    const socket = getSocket(() => useAuthStore.getState().accessToken);
     socketRef.current = socket;
     setConnected(socket.connected);
 
@@ -27,7 +27,7 @@ export function useSocket(): { socket: Socket | null; connected: boolean } {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
     };
-  }, [token]);
+  }, [accessToken]);
 
   return { socket: socketRef.current, connected };
 }

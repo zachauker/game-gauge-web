@@ -63,8 +63,8 @@ export default function RegisterPage() {
     try {
       const { confirmPassword, ...registerData } = data;
       const response = await api.post("/auth/register", registerData);
-      const { user, token } = response.data.data;
-      setAuth(user, token);
+      const { user, accessToken, refreshToken } = response.data.data;
+      setAuth(user, accessToken, refreshToken);
       router.push("/");
     } catch (err) {
       setError(getErrorMessage(err));
